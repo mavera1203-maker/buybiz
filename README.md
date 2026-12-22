@@ -20,7 +20,7 @@ Kayıtlar yalnızca kullanıcının kendi cihazındaki tarayıcı deposunda tutu
 ## GitHub Pages ile yayınlama
 
 1. Depo **Public** olmalı (ücretsiz hesaplarda GitHub Pages yalnızca herkese açık depolarda çalışır): **Settings › General › Danger Zone › Change visibility › Public**.
-2. **Settings › Pages** bölümünde **Source: Deploy from a branch**, **Branch: main**, klasör **/(root)** seçip **Save**'e basın.
+2. **Settings › Pages** bölümünde **Source: Deploy from a branch**, **Branch: main**, klasör **/docs** seçip **Save**'e basın.
 3. 1–2 dakika sonra uygulama https://mavera1203-maker.github.io/buybiz/ adresinde HTTPS ile açılır (**Enforce HTTPS** işaretli kalsın).
 
 ## Güncelleme yayınlarken
@@ -31,6 +31,7 @@ Dosyaları değiştirdikten sonra `sw.js` içindeki `VER` değerini artırın (�
 
 | Dosya | Görevi |
 |---|---|
+| `docs/` | Yayınlanan uygulama (aşağıdaki dosyalar bu klasördedir) |
 | `index.html` | Sayfa, PWA etiketleri |
 | `css/app.css` | Tasarım |
 | `js/core.js` | Veri katmanı, formlar, grafikler |
