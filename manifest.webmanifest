@@ -1,0 +1,82 @@
+{
+  "name": "BÜYÜYORUZ – Çocuk Gelişim ve Ebeveyn Asistanı",
+  "short_name": "BÜYÜYORUZ",
+  "description": "Çocuğunuzun uyku, beslenme, bakım, sağlık ve gelişimini takip eden; ebeveyne rehberlik eden Türkçe çocuk gelişim uygulaması. Yapımcı ve geliştirici: Mehmet Alıcı.",
+  "lang": "tr",
+  "dir": "ltr",
+  "id": "./",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "portrait",
+  "background_color": "#164A34",
+  "theme_color": "#164A34",
+  "categories": [
+    "health",
+    "lifestyle",
+    "education"
+  ],
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icons/icon-1024.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Uyku kaydı",
+      "url": "./index.html#sleep",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Gelişim Merkezi",
+      "url": "./index.html#dev",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Ebeveyn Akademisi",
+      "url": "./index.html#guide",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
+  ],
+  "prefer_related_applications": false
+}

@@ -1,0 +1,78 @@
+// Sağlık: aşılar, doktor kontrolleri, hastalık/ateş/ilaç ve WHO büyüme eğrileri
+'use strict';
+const Growth={
+  key:{w:'weight',h:'height',hc:'head'},label:{w:'Kilo',h:'Boy',hc:'Baş çevresi'},unit:{w:'kg',h:'cm',hc:'cm'},
+  sexN(){return App.child?.sex==='Kız'?2:App.child?.sex==='Erkek'?1:0},
+  lms(t,m){const s=this.sexN();const tb=WHO_LMS[t+s];if(!tb||m<0||m>60)return null;const i=Math.min(59,Math.floor(m)),f=m-i;const a=tb[i],b=tb[i+1];return a.map((v,j)=>v+(b[j]-v)*f)},
+  z(t,m,x){const p=this.lms(t,m);if(!p||x==null)return null;const [L,M,S]=p;return Math.abs(L)<1e-6?Math.log(x/M)/S:(Math.pow(x/M,L)-1)/(L*S)},
+  at(t,m,z){const p=this.lms(t,m);if(!p)return null;const [L,M,S]=p;return Math.abs(L)<1e-6?M*Math.exp(S*z):M*Math.pow(1+L*S*z,1/L)},
+  cdf(z){const t=1/(1+.2316419*Math.abs(z));const d=.3989423*Math.exp(-z*z/2);const p=d*t*(.3193815+t*(-.3565638+t*(1.781478+t*(-1.821256+t*1.330274))));return z>0?1-p:p},
+  pct(t,m,x){const z=this.z(t,m,x);if(z==null||!isFinite(z))return null;return this.cdf(z)*100},
+  pctTxt(p){if(p==null)return '';if(p<3)return '3. persentilin altında';if(p>97)return '97. persentilin üzerinde';return `${Math.round(p)}. persentil`},
+  mAt(r){return ageMonths(App.child.birth,r.at)},
+  summary(r){const prev=Store.all('measure').filter(x=>x.at<r.at).sort(by('at',-1));const out=[];
+    for(const t of ['h','w','hc']){const k=this.key[t];if(r[k]==null)continue;const p=prev.find(x=>x[k]!=null);const d=p?r[k]-p[k]:null;const pc=this.pct(t,this.mAt(r),r[k]);
+      out.push(`<div class="stat"><small>${this.label[t]}</small><b>${fN(r[k],t==='w'?2:1)} ${this.unit[t]}</b><small>${d!=null?`${d>=0?'+':''}${fN(d,t==='w'?2:1)} ${this.unit[t]} (${daysBetween(p.at,r.at)} gün)`:'İlk ölçüm'}${pc!=null?'<br>'+esc(this.pctTxt(pc))+' · z '+fN(this.z(t,this.mAt(r),r[k]),2):''}</small></div>`)}
+    return `<p class="small muted">${esc(fD(r.at))} · ${esc(ageShort(App.child.birth,r.at))}</p><div class="g3" style="margin-top:8px">${out.join('')}</div>`},
+  chart(t){const k=this.key[t];const c=App.child;const data=Store.all('measure').filter(r=>r[k]!=null).map(r=>({x:+this.mAt(r).toFixed(2),y:r[k],t:`${fD(r.at)}: ${fN(r[k],2)} ${this.unit[t]}`}));
+    const am=ageMonths(c.birth);const xMax=Math.min(60,Math.max(6,Math.ceil(Math.max(am,...data.map(d=>d.x),0)+2)));const has=this.sexN()&&am<=62;
+    const Z=[[-1.881,'P3'],[-1.036,'P15'],[0,'P50'],[1.036,'P85'],[1.881,'P97']];
+    const bands=has?Z.map(([z,l])=>({label:l,color:z===0?'var(--pri)':'color-mix(in srgb,var(--pri) 45%,transparent)',dash:z===0?'':'4 4',w:z===0?1.6:1,pts:Array.from({length:Math.ceil(xMax*2)+1},(_,i)=>{const m=Math.min(xMax,i/2);return{x:m,y:this.at(t,m,z)}})})):[];
+    const xs=has?[0,xMax]:data.map(d=>d.x);
+    return Charts.set('g'+t,{title:this.label[t]+' gelişim grafiği',h:260,bands,xMin:has?0:undefined,xMax:has?xMax:undefined,series:[{pts:data,color:'var(--acc)'}],xFmt:v=>v>=24&&v%12===0?v/12+' yaş':v+' ay',yFmt:v=>fN(v)})}
+};
+App.views.growth={title:'Boy ve kilo',render(arg){
+  const t=['w','h','hc'].includes(arg)?arg:'w';const c=App.child;const all=Store.all('measure').sort(by('at',-1));
+  let h=`<div class="row"><h1 class="sp">Boy ve kilo</h1><button class="btn pri sm" data-act="new" data-type="measure">${ic('plus')} Ölçüm</button></div>`;
+  h+=all.length?`<div class="card" style="margin-top:12px">${Growth.summary(all[0])}</div>`:`<div class="empty" style="margin-top:12px">Henüz ölçüm yok. Doğum ölçülerini ve son doktor kontrolündeki ölçümleri ekleyerek başlayabilirsiniz.</div>`;
+  if(all.length===0&&(c.bw||c.bh))h+=`<button class="btn" style="margin-top:8px" data-act="birthMeasure">Doğum ölçülerini ekle</button>`;
+  h+=`<div class="hd"><h2>Gelişim grafiği</h2></div>${seg('growth',arg&&arg!=='w'?arg:'',[['','Kilo'],['h','Boy'],['hc','Baş çevresi']])}
+  <div class="card" style="margin-top:10px">${Growth.chart(t)}<div class="legend"><span><i style="background:var(--acc)"></i>${esc(c.name)}</span><span><i style="background:var(--pri)"></i>WHO P50 (ortanca)</span><span><i style="background:color-mix(in srgb,var(--pri) 45%,transparent)"></i>P3 · P15 · P85 · P97</span></div>
+  ${!Growth.sexN()?'<p class="note" style="margin-top:8px">Persentil eğrileri için profilde cinsiyet seçin.</p>':ageMonths(c.birth)>62?'<p class="note" style="margin-top:8px">WHO 0-5 yaş standart eğrileri gösterilir; 5 yaş sonrası için yalnızca ölçümler çizilir.</p>':''}</div>
+  <p class="note" style="margin-top:12px">Eğriler Dünya Sağlık Örgütü (WHO) Çocuk Büyüme Standartları (2006), ${esc(c.sex||'')} referanslarıdır. Persentil, aynı yaş ve cinsiyetteki çocukların yüzde kaçının bu değerin altında olduğunu gösterir. Tek bir ölçüm ya da persentil tek başına sağlık değerlendirmesi veya teşhis değildir; önemli olan zaman içindeki gidiştir. z-skor, ölçümün WHO ortancasından kaç standart sapma uzakta olduğunu gösterir (0 = ortanca); WHO LMS yöntemiyle hesaplanır. Sorularınızı çocuk doktorunuzla konuşun.</p>
+  <div class="hd"><h2>Tüm ölçümler</h2><button class="btn ghost sm" data-act="exportType" data-type="measure">CSV</button></div><div class="card scroll"><table><thead><tr><th>Tarih</th><th>Yaş</th><th>Boy</th><th>Kilo</th><th>BÇ</th><th>z (boy/kilo/BÇ)</th></tr></thead><tbody>${all.map((r,i)=>{const p=all[i+1];const d=(k,dg)=>r[k]!=null&&p?.[k]!=null?` <small class="muted">${r[k]-p[k]>=0?'+':''}${fN(r[k]-p[k],dg)}</small>`:'';return `<tr data-act="open" data-type="measure" data-id="${esc(r.id)}" style="cursor:pointer"><td>${esc(fD(r.at))}</td><td>${esc(ageShort(c.birth,r.at))}</td><td>${r.height!=null?fN(r.height)+d('height',1):'—'}</td><td>${r.weight!=null?fN(r.weight,2)+d('weight',2):'—'}</td><td>${r.head!=null?fN(r.head)+d('head',1):'—'}</td><td class="small">${['h','w','hc'].map(t=>{const z=r[Growth.key[t]]!=null?Growth.z(t,Growth.mAt(r),r[Growth.key[t]]):null;return z==null||!isFinite(z)?'—':fN(z,2)}).join(' / ')}</td></tr>`}).join('')||'<tr><td colspan="6" class="muted">Kayıt yok</td></tr>'}</tbody></table></div>`;
+  return h}};
+ACT.birthMeasure=async()=>{const c=App.child;await Store.save('measure',{at:c.birth,height:c.bh??null,weight:c.bw??null,where:'Doktorda',note:'Doğum ölçüleri'});toast('Doğum ölçüleri eklendi')};
+
+App.views.health={title:'Sağlık',render(arg){
+  const [tab,id]=(arg||'').split('-');
+  let h=`<h1>Sağlık</h1><div style="margin:12px 0">${seg('health',tab||'',[['','Özet'],['vaccines','Aşılar'],['visits','Doktor'],['ill','Hastalık ve ateş'],['symptoms','Belirti günlüğü'],['dental','Diş hekimi'],['docs','Belgeler']])}</div>`;
+  if(tab==='vaccines')return h+this.vaccines();if(tab==='visits')return h+this.visits();if(tab==='ill')return h+(id?this.illness(id):this.ills());if(tab==='symptoms')return h+this.symptoms();if(tab==='dental')return h+this.dental();if(tab==='docs')return h+this.docs();
+  const plan=Calc.vaccinePlan();const t=today();const next=plan.filter(v=>!v.rec&&v.due>=addDays(t,-120)).sort(by('due'))[0];const done=plan.filter(v=>v.rec).length;
+  const lastV=Store.all('visit').sort(by('date',-1))[0];const act=Store.all('illness').filter(i=>!i.end);const lf=Store.all('fever').sort(by('at',-1))[0];const c=App.child;
+  h+=`<div class="grid">
+   <button class="tile c-health" data-act="go" data-r="health-vaccines"><span class="ic">${ic('syringe')}</span><b>Aşılar: ${done}/${plan.length}</b><small>${next?`Sıradaki: ${esc(next.name)} (${esc(next.dose)}) · ${next.due<t?'tarihi geçti':esc(fD(next.due))}`:'Takvimdeki tüm aşılar kayıtlı'}</small></button>
+   <button class="tile c-health" data-act="go" data-r="health-visits"><span class="ic">${ic('steth')}</span><b>Son kontrol</b><small>${lastV?`${esc(fD(lastV.date))} · ${esc(lastV.reason)}`:'Henüz kayıt yok'}</small></button>
+   <button class="tile c-health" data-act="go" data-r="health-ill"><span class="ic">${ic('therm')}</span><b>${act.length?act.length+' devam eden hastalık':'Aktif hastalık yok'}</b><small>${lf?`Son ateş: ${fN(lf.temp)} °C · ${esc(relDay(lf.at))} ${fT(lf.at)}`:'Ateş kaydı yok'}</small></button>
+   <button class="tile c-health" data-act="go" data-r="growth"><span class="ic">${ic('ruler')}</span><b>Boy ve kilo</b><small>Persentil grafikleri</small></button></div>
+  <div class="hd"><h2>Hızlı kayıt</h2></div><div class="row"><button class="btn" data-act="new" data-type="fever">${ic('therm')} Ateş</button><button class="btn" data-act="new" data-type="med">${ic('pill')} İlaç</button><button class="btn" data-act="new" data-type="visit">${ic('steth')} Muayene</button><button class="btn" data-act="new" data-type="illness">${ic('heart')} Hastalık</button></div>
+  <div class="hd"><h2>Sağlık profili</h2><button class="btn ghost sm" data-act="open" data-type="child" data-id="${esc(c.id)}">Düzenle</button></div><div class="card"><dl class="kv"><dt>Kan grubu</dt><dd>${esc(c.blood||'—')}</dd><dt>Alerjiler</dt><dd>${esc((c.allergies||[]).join(', ')||'Belirtilmedi')}</dd><dt>Özel durumlar</dt><dd>${esc(c.chronic||'—')}</dd><dt>Doğum</dt><dd>${esc([c.bw&&c.bw+' kg',c.bh&&c.bh+' cm'].filter(Boolean).join(' · ')||'—')}</dd></dl></div>
+  <div class="hd"><h2>Yaklaşan sağlık kontrolleri</h2></div><div class="card">${remHtml(Rem.upcoming(20).filter(r=>['vaccine','visit','measure'].includes(r.cat)).slice(0,6))}</div>
+  <div class="note warn" style="margin-top:12px">${esc(EMERGENCY)}</div>`;
+  return h},
+  vaccines(){const plan=Calc.vaccinePlan();const t=today();const groups={};for(const v of plan)(groups[v.m]??=[]).push(v);
+    const lbl=m=>m===0?'Doğumda':m<24?`${m}. ay`:m%12===0?`${m/12} yaş`:`${m}. ay`;
+    const other=Store.all('vaccine').filter(r=>!r.sk).sort(by('date',-1));
+    return `<p class="note">${esc(VACCINE_SOURCE)}</p>
+    ${Object.entries(groups).map(([m,l])=>`<div class="hd"><h2>${lbl(+m)}</h2><small class="muted">${esc(fD(l[0].due))}</small></div><div class="card"><div class="list">${l.map(v=>{const st=v.rec?`<span class="pill g">Yapıldı · ${esc(fDs(v.rec.date))}</span>`:v.due<t?'<span class="pill r">Tarihi geçti</span>':daysBetween(t,v.due)<=30?'<span class="pill s">Yaklaşıyor</span>':'<span class="pill">Planlı</span>';
+      return `<button class="it" ${v.rec?`data-act="open" data-type="vaccine" data-id="${esc(v.rec.id)}"`:`data-act="new" data-type="vaccine" data-pre='${esc(JSON.stringify({name:v.name,dose:v.dose,sk:v.k,date:v.due<t?today():v.due}))}'`}><span class="ic c-health">${ic(v.rec?'check':'syringe')}</span><span class="tx"><b>${esc(v.name)}</b><small>${esc(v.dose)}${v.rec?.place?' · '+esc(v.rec.place):''}${v.rec&&(v.rec.photos||[]).length?' · belge ekli':''}</small></span><span class="rt">${st}</span></button>`}).join('')}</div></div>`).join('')}
+    <div class="hd"><h2>Hekimin önerdiği diğer aşılar</h2><button class="btn ghost sm" data-act="new" data-type="vaccine">${ic('plus')} Ekle</button></div><div class="card">${listHtml(other,{empty:'Rotavirüs, meningokok, grip gibi takvim dışı aşıları buraya ekleyebilirsiniz.'})}</div>`},
+  visits(){const l=Store.all('visit').sort(by('date',-1));return `<div class="row"><button class="btn pri" data-act="new" data-type="visit">${ic('plus')} Muayene ekle</button><button class="btn" data-act="new" data-type="event" data-pre='${esc(JSON.stringify({kind:'Doktor randevusu',date:today()}))}'>${ic('cal')} Randevu planla</button></div>
+    <div class="card" style="margin-top:12px">${listHtml(l,{empty:'Henüz doktor kontrolü kaydı yok.'})}</div>
+    ${l.filter(v=>v.advice).slice(0,3).map(v=>`<div class="card"><small class="muted">${esc(fD(v.date))} · ${esc(v.doctor||'')}</small><p><b>Öneriler:</b> ${esc(v.advice)}</p>${v.meds?`<p><b>İlaçlar:</b> ${esc(v.meds)}</p>`:''}</div>`).join('')}`},
+  ills(){const ills=Store.all('illness').sort(by('start',-1));const fev=Store.all('fever').sort(by('at',-1));const meds=Store.all('med').sort(by('at',-1));const since=addDays(today(),-6);
+    const f7=fev.filter(r=>dOf(r.at)>=since);
+    return `<div class="row"><button class="btn pri" data-act="new" data-type="illness">${ic('plus')} Hastalık</button><button class="btn" data-act="new" data-type="fever">${ic('therm')} Ateş ölçümü</button><button class="btn" data-act="new" data-type="med">${ic('pill')} İlaç kaydı</button></div>
+    <p class="note" style="margin-top:12px">Ateş ve ilaç kayıtları ayrı tutulur. Uygulama ilaç ya da doz önermez; yalnızca hekiminizin önerdiği tedaviyi kaydetmenize yardımcı olur. ${esc(EMERGENCY)}</p>
+    <div class="hd"><h2>Hastalık dönemleri</h2></div><div class="card">${ills.length?`<div class="list">${ills.map(r=>{const x=TYPES.illness.row(r);return `<button class="it" data-act="go" data-r="health-ill-${esc(r.id)}"><span class="ic c-health">${ic('therm')}</span><span class="tx"><b>${esc(x.t)}</b><small>${esc(x.s)}</small></span><span class="rt">${x.rt}</span></button>`}).join('')}</div>`:'<div class="empty">Kayıt yok.</div>'}</div>
+    <div class="hd"><h2>Ateş (son 7 gün)</h2></div><div class="card">${Charts.set('fever7',{h:200,yMin:35,yMax:Math.max(40,...f7.map(r=>r.temp)),bands:[{pts:[{x:pd(since).getTime(),y:38},{x:Date.now(),y:38}],color:'var(--rose-i)',dash:'3 3',label:'38 °C'}],series:[{pts:f7.map(r=>({x:pd(r.at).getTime(),y:r.temp,t:`${fDT(r.at)}: ${fN(r.temp)} °C`})),color:'var(--rose-i)'}],xMin:pd(since).getTime(),xMax:Date.now(),xTicks:lastNDays(7).map(d=>pd(d).getTime()),xFmt:v=>fDs(ymd(new Date(v))).split(' ')[0],yFmt:v=>v+'°'})}</div>
+    <div class="hd"><h2>Ateş ölçümleri</h2></div><div class="card">${listHtml(fev.slice(0,15),{date:true,empty:'Ateş kaydı yok.'})}</div>
+    <div class="hd"><h2>İlaç kayıtları</h2></div><div class="card">${listHtml(meds.slice(0,15),{date:true,empty:'İlaç kaydı yok.'})}</div>`},
+  illness(id){const r=Store.get(id);if(!r)return '<div class="empty">Kayıt bulunamadı.</div>';const end=r.end||today();const inR=x=>x.ill===id||(dOf(x.at)>=r.start&&dOf(x.at)<=end);
+    const fev=Store.all('fever').filter(inR).sort(by('at'));const meds=Store.all('med').filter(inR).sort(by('at',-1));const days=Math.max(1,daysBetween(r.start,end)+1);
+    return `<div class="row"><button class="ib" data-act="go" data-r="health-ill">${ic('back')}</button><h2 class="sp">${esc(r.title)}</h2><button class="btn sm" data-act="open" data-type="illness" data-id="${esc(id)}">${ic('edit')} Düzenle</button></div>
+    <div class="card" style="margin-top:10px"><dl class="kv"><dt>Başlangıç</dt><dd>${esc(fD(r.start))}</dd><dt>İyileşme</dt><dd>${r.end?esc(fD(r.end)):'Devam ediyor'}</dd><dt>Süre</dt><dd>${days} gün</dd><dt>Belirtiler</dt><dd>${esc((r.symptoms||[]).join(', ')||'—')}</dd><dt>Doktor</dt><dd>${esc(r.eval||'—')}</dd><dt>İlaç bilgisi</dt><dd>${esc(r.meds||'—')}</dd><dt>Tedavi</dt><dd>${esc(r.treat||'—')}</dd></dl>
+    ${!r.end?`<button class="btn pri" style="margin-top:12px" data-act="illEnd" data-id="${esc(id)}">${ic('check')} İyileşti olarak işaretle</button>`:''}</div>
+    <div class="hd"><h2>Ateş seyri</h2><button class="btn ghost sm" data-act="new" data-type="fever" data-pre='${esc(JSON.stringify({ill:id,at:nowDT()}))}'>Ekle</button></div><div class="card">${Charts.set('fev_'+id,{h:200,yMin:35,series:[{pts:fev.map(f=>({x:pd(f.at).getTime(),y:f.temp,t:`${fDT(f.at)}: ${fN(f.temp)} °C`})),color:'var(--rose-i)'}],xFmt:v=>{const d=new Date(v);return `${d.getDate()}/${d.getMonth()+1} ${pad(d.getHours())}:00`},yFmt:v=>v+'°'})}${listHtml([...fev].reverse(),{date:true,empty:'Ateş ölçümü yok.'})}</div>
+    <div class="hd"><h2>Verilen ilaçlar</h2><button class="btn ghost sm" data-act="new" data-type="med" data-pre='${esc(JSON.stringify({ill:id,at:nowDT()}))}'>Ekle</button></div><div class="card">${listHtml(meds,{date:true,empty:'İlaç kaydı yok.'})}</div>`}};
+ACT.illEnd=async d=>{const r=Store.get(d.id);if(r)await Store.save('illness',{...r,end:today()});toast('Geçmiş olsun! İyileşme tarihi kaydedildi.')};
