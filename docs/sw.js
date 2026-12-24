@@ -1,5 +1,5 @@
 /* Büyüyoruz: çevrimdışı açılış için önbellek. Kayıtlar önbelleğe değil, cihazdaki veritabanına yazılır. */
-const VER = 'buyuyorum-v2';
+const VER = 'buyuyorum-v3';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './css/app.css',
   './js/who.js', './js/data.js', './js/data2.js', './js/core.js', './js/app.js', './js/mod-daily.js', './js/mod-health.js', './js/mod-life.js', './js/mod-tools.js', './js/mod-v2.js', './js/pwa.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon-180.png', './icons/favicon-32.png', './icons/icon-1024.png'];
