@@ -1,0 +1,270 @@
+rules_version = '2';
+// Kelime Ağacı · sosyal sistem güvenlik kuralları
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function U(uid) { return /databases/$(database)/documents/users/$(uid); }
+    function isFriend(owner) { return exists(/databases/$(database)/documents/users/$(owner)/friends/$(me())); }
+    function isFriendAfter(owner) { return existsAfter(/databases/$(database)/documents/users/$(owner)/friends/$(me())); }
+    function blockedBy(owner) { return exists(/databases/$(database)/documents/users/$(owner)/blocks/$(me())); }
+    function str(v, mx) { return v is string && v.size() <= mx; }
+    function okName(v) { return v is string && v.size() >= 1 && v.size() <= 30; }
+    function okPhoto(v) { return v is string && v.size() <= 40000 && (v == '' || v.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$')); }
+    function num(v, mx) { return (v is int || v is float) && v >= 0 && v <= mx; }
+
+    // Kullanıcı adı kayıtları (arama için, herkese açık özet)
+    match /unames/{u} {
+      allow read: if signed();
+      allow create: if signed() && u.matches('^[a-z0-9_.]{3,20}$') && request.resource.data.uid == me()
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'photo'])
+        && okName(request.resource.data.name) && okPhoto(request.resource.data.photo)
+        && !exists(U(me())) ;
+      allow update: if signed() && resource.data.uid == me() && request.resource.data.uid == me()
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'photo'])
+        && okName(request.resource.data.name) && okPhoto(request.resource.data.photo);
+      allow delete: if false;
+    }
+
+    function statsOk(d) {
+      return num(d.xp, 100000000) && num(d.words, 100000) && num(d.streak, 20000) && num(d.best, 20000)
+        && num(d.lv, 10) && num(d.frac, 1) && num(d.min, 10000000) && num(d.bdgN, 200)
+        && d.bdg is list && d.bdg.size() <= 60
+        && num(d.dayKey, 1000000) && num(d.dayXp, 20000) && num(d.dayWords, 2000) && num(d.dayMin, 1440)
+        && num(d.weekKey, 200000) && num(d.weekXp, 100000) && num(d.weekSun, 100000) && num(d.weekWords, 10000) && num(d.weekMin, 10080)
+        && num(d.pWeekKey, 200000) && num(d.pWeekXp, 100000)
+        && num(d.dW, 100000) && num(d.dL, 100000) && num(d.dT, 100000)
+        && d.league is int && d.league >= 0 && d.league <= 5 && num(d.lgWeek, 200000)
+        && d.privacy.prof in ['friends', 'all'] && d.privacy.req in ['all', 'none'] && d.privacy.share is bool
+        && okName(d.name) && okPhoto(d.photo);
+    }
+    match /users/{uid} {
+      allow read: if signed() && (me() == uid || isFriend(uid) || resource.data.privacy.prof == 'all');
+      allow create: if signed() && me() == uid && statsOk(request.resource.data)
+        && getAfter(/databases/$(database)/documents/unames/$(request.resource.data.uname)).data.uid == uid
+        && request.resource.data.xp <= 200000 && request.resource.data.league == 0
+        && request.resource.data.syncAt == request.time;
+      // yalnızca yorum/gönderi zaman damgası
+      allow update: if signed() && me() == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastCmt'])
+        && request.resource.data.lastCmt == request.time;
+      // ad, fotoğraf ve gizlilik ayarları
+      allow update: if signed() && me() == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'photo', 'privacy'])
+        && okName(request.resource.data.name) && okPhoto(request.resource.data.photo)
+        && request.resource.data.privacy.keys().hasOnly(['prof', 'req', 'share'])
+        && request.resource.data.privacy.prof in ['friends', 'all'] && request.resource.data.privacy.req in ['all', 'none'] && request.resource.data.privacy.share is bool;
+      // istatistik senkronu: hız ve artış sınırı (sunucu fonksiyonu olmadan makullük denetimi)
+      allow update: if signed() && me() == uid && statsOk(request.resource.data)
+        && request.resource.data.uname == resource.data.uname
+        && request.resource.data.syncAt == request.time
+        && request.time > resource.data.syncAt + duration.value(15, 's')
+        && request.resource.data.xp - resource.data.xp <= 3000
+        && request.resource.data.dW - resource.data.dW <= 1 && request.resource.data.dL - resource.data.dL <= 1 && request.resource.data.dT - resource.data.dT <= 1
+        && (request.resource.data.league == resource.data.league
+            || (request.resource.data.lgWeek > resource.data.lgWeek && request.resource.data.league - resource.data.league <= 1 && resource.data.league - request.resource.data.league <= 1));
+      allow delete: if false;
+
+      match /friends/{fid} {
+        allow read: if signed() && (me() == uid || me() == fid);
+        allow create: if signed() && request.resource.data.keys().hasOnly(['since', 'u', 'name'])
+          && ((me() == uid && exists(/databases/$(database)/documents/requests/$(fid + '_' + uid)))
+           || (me() == fid && exists(/databases/$(database)/documents/requests/$(uid + '_' + fid))));
+        allow delete: if signed() && (me() == uid || me() == fid);
+      }
+      match /blocks/{bid} {
+        allow read, write: if signed() && me() == uid;
+      }
+      match /notifs/{nid} {
+        allow read, delete: if signed() && me() == uid;
+        allow update: if signed() && me() == uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+        allow create: if signed() && request.resource.data.from == me() && request.resource.data.read == false
+          && request.resource.data.created == request.time
+          && str(request.resource.data.text, 200) && str(request.resource.data.ref, 80)
+          && request.resource.data.type in ['freq', 'facc', 'like', 'cmt', 'congrats', 'duel', 'duelres', 'support', 'league']
+          && (me() == uid
+              || (!blockedBy(uid) && (isFriendAfter(uid)
+                  || (request.resource.data.type == 'freq' && existsAfter(/databases/$(database)/documents/requests/$(me() + '_' + uid))))));
+      }
+      match /support/{sid} {
+        allow read: if signed() && (me() == uid || resource.data.from == me());
+        allow create: if signed() && isFriend(uid) && !blockedBy(uid)
+          && sid == me() + '_' + string(request.resource.data.day)
+          && request.resource.data.from == me() && request.resource.data.keys().hasOnly(['from', 'u', 'name', 'day', 'created'])
+          && request.resource.data.created == request.time;
+        allow delete: if signed() && me() == uid;
+      }
+    }
+
+    match /requests/{rid} {
+      allow read: if signed() && (resource.data.from == me() || resource.data.to == me());
+      allow create: if signed() && rid == me() + '_' + request.resource.data.to
+        && request.resource.data.from == me() && request.resource.data.to != me()
+        && !blockedBy(request.resource.data.to)
+        && !exists(/databases/$(database)/documents/users/$(me())/friends/$(request.resource.data.to))
+        && get(U(request.resource.data.to)).data.privacy.req == 'all'
+        && request.resource.data.created == request.time
+        && request.resource.data.keys().hasOnly(['from', 'to', 'fromU', 'fromName', 'fromPhoto', 'toU', 'toName', 'created']);
+      allow delete: if signed() && (resource.data.from == me() || resource.data.to == me());
+    }
+
+    match /posts/{pid} {
+      function P() { return resource.data; }
+      allow read: if signed() && me() in resource.data.aud;
+      allow create: if signed() && request.resource.data.uid == me() && me() in request.resource.data.aud
+        && request.resource.data.aud.size() <= 300
+        && pid.matches('^[0-9a-z]{9}_' + me() + '$')
+        && request.resource.data.type in ['msg', 'badge', 'streak', 'level', 'duel', 'league', 'words']
+        && str(request.resource.data.text, 500) && request.resource.data.likes == 0 && request.resource.data.cmts == 0
+        && request.resource.data.created == request.time;
+      allow update: if signed() && (
+        // yazar okuyucu listesini daraltabilir
+        (me() == P().uid && request.resource.data.diff(P()).affectedKeys().hasOnly(['aud']) && P().aud.hasAll(request.resource.data.aud))
+        // beğeni sayacı: beğeni kaydıyla birlikte ±1
+        || (me() in P().aud && request.resource.data.diff(P()).affectedKeys().hasOnly(['likes']) && (
+              (request.resource.data.likes == P().likes + 1 && !exists(/databases/$(database)/documents/posts/$(pid)/likes/$(me())) && existsAfter(/databases/$(database)/documents/posts/$(pid)/likes/$(me())))
+           || (request.resource.data.likes == P().likes - 1 && exists(/databases/$(database)/documents/posts/$(pid)/likes/$(me())) && !existsAfter(/databases/$(database)/documents/posts/$(pid)/likes/$(me())))))
+        // yorum sayacı
+        || (me() in P().aud && request.resource.data.diff(P()).affectedKeys().hasOnly(['cmts'])
+            && (request.resource.data.cmts == P().cmts + 1 || request.resource.data.cmts == P().cmts - 1) && request.resource.data.cmts >= 0)
+      );
+      allow delete: if signed() && me() == resource.data.uid;
+
+      function post() { return get(/databases/$(database)/documents/posts/$(pid)).data; }
+      match /likes/{lid} {
+        allow read: if signed() && me() in post().aud;
+        allow create: if signed() && lid == me() && me() in post().aud && request.resource.data.keys().hasOnly(['at']);
+        allow delete: if signed() && lid == me();
+      }
+      match /comments/{cid} {
+        allow read: if signed() && me() in post().aud;
+        allow create: if signed() && request.resource.data.uid == me() && me() in post().aud
+          && request.resource.data.keys().hasOnly(['uid', 'u', 'name', 'text', 'created'])
+          && request.resource.data.text is string && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 300
+          && request.resource.data.created == request.time
+          // en fazla 8 saniyede bir yorum
+          && getAfter(U(me())).data.lastCmt == request.time
+          && (!('lastCmt' in get(U(me())).data) || request.time > get(U(me())).data.lastCmt + duration.value(8, 's'));
+        allow delete: if signed() && (resource.data.uid == me() || post().uid == me());
+      }
+    }
+
+    // Kişisel onboarding ve davet kodu: yalnızca sahibi okur/yazar
+    match /users/{uid}/private/{doc} {
+      allow read, delete: if signed() && me() == uid;
+      // bulut senkronu: öğrenme durumunun parçaları (state0 başlık, state1..9 devamı)
+      allow create, update: if signed() && me() == uid
+        && doc in ['state0', 'state1', 'state2', 'state3', 'state4', 'state5', 'state6', 'state7', 'state8', 'state9']
+        && request.resource.data.data is string && request.resource.data.data.size() <= 720000
+        && request.resource.data.keys().hasOnly(['v', 'at', 'dev', 'n', 'data', 'i']);
+      allow create, update: if signed() && me() == uid && doc in ['onboarding', 'invite']
+        && request.resource.size() < 20000
+        && (doc != 'onboarding' || (request.resource.data.userId == uid
+            && request.resource.data.keys().hasOnly(['userId', 'learningGoals', 'learningMotivation', 'selfReportedLevel', 'assessedLevel', 'dailyStudyGoal', 'onboardingCompleted', 'onboardingDate', 'preferredLearningCategories', 'currentLearningProgram', 'updatedAt'])))
+        && (doc != 'invite' || (request.resource.data.keys().hasOnly(['code']) && request.resource.data.code is string));
+    }
+
+    // Davetler: kodu bilen giriş yapmış kullanıcı okuyabilir, yalnızca sahibi oluşturur
+    match /invites/{code} {
+      allow read: if signed();
+      allow create: if signed() && code.matches('^[A-Z0-9]{6,10}$')
+        && request.resource.data.keys().hasOnly(['uid', 'u', 'name', 'created'])
+        && request.resource.data.uid == me() && request.resource.data.created == request.time;
+      allow update, delete: if false;
+      match /acc/{aid} {
+        allow read: if signed() && (me() == aid || get(/databases/$(database)/documents/invites/$(code)).data.uid == me());
+        allow create: if signed() && me() == aid
+          && get(/databases/$(database)/documents/invites/$(code)).data.uid != me()
+          && request.resource.data.keys().hasOnly(['u', 'name', 'at']) && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    match /duels/{did} {
+      function D() { return resource.data; }
+      function N() { return request.resource.data; }
+      function ch() { return N().diff(D()).affectedKeys(); }
+      function resOk(r) { return r.keys().hasOnly(['ok', 'n', 'ms']) && r.ok is int && r.n is int && r.ms is int && r.ok >= 0 && r.ok <= r.n && r.n <= 80 && r.ms >= 0; }
+      allow read: if signed() && me() in resource.data.pl;
+      allow create: if signed() && N().a == me() && N().pl == [N().a, N().b] && N().b != me()
+        && isFriend(N().b) && !blockedBy(N().b)
+        && N().st == 'open' && N().aRes == null && N().bRes == null && N().win == null
+        && N().mode in ['q20', 't60'] && N().qs is list && N().qs.size() <= 80
+        && N().created == request.time;
+      allow update: if signed() && me() in D().pl && (
+        (me() == D().b && D().st == 'open' && ch().hasOnly(['st']) && N().st in ['acc', 'dec'])
+        || (me() == D().a && D().aRes == null && D().st != 'dec' && D().st != 'done' && ch().hasOnly(['aRes']) && resOk(N().aRes))
+        || (me() == D().b && D().bRes == null && D().st == 'acc' && ch().hasOnly(['bRes']) && resOk(N().bRes))
+        || (D().st == 'acc' && D().aRes != null && D().bRes != null && ch().hasOnly(['st', 'win']) && N().st == 'done'
+            && ((N().win == D().a && (D().aRes.ok > D().bRes.ok || (D().aRes.ok == D().bRes.ok && D().aRes.ms < D().bRes.ms)))
+             || (N().win == D().b && (D().bRes.ok > D().aRes.ok || (D().aRes.ok == D().bRes.ok && D().bRes.ms < D().aRes.ms)))
+             || (N().win == 'tie' && D().aRes.ok == D().bRes.ok && D().aRes.ms == D().bRes.ms)))
+      );
+      allow delete: if signed() && me() == resource.data.a && resource.data.st in ['open', 'dec'];
+    }
+  
+    // ===== BÜYÜYORUZ · aile eşitlemesi =====
+    // Bir aile belgesi: owner, members {uid: rol}, names {uid: ad}. Kayıtlar alt koleksiyonlarda.
+    function byFam(fid) { return get(/databases/$(database)/documents/buyuyoruz/$(fid)).data; }
+    function byMember(fid) { return signed() && me() in byFam(fid).members; }
+    function byWriter(fid) { return byMember(fid) && byFam(fid).members[me()] in ['ebeveyn', 'aile-yazar']; }
+    function byParent(fid) { return byMember(fid) && byFam(fid).members[me()] == 'ebeveyn'; }
+    function byRole(r) { return r in ['ebeveyn', 'aile-yazar', 'aile-okur']; }
+    function byName(v) { return v is string && v.size() >= 1 && v.size() <= 30; }
+
+    match /buyuyoruz/{fid} {
+      allow get: if signed() && me() in resource.data.members;
+      allow list: if false;
+      allow create: if signed()
+        && request.resource.data.keys().hasOnly(['owner', 'members', 'names', 'created'])
+        && request.resource.data.owner == me()
+        && request.resource.data.members.keys().hasOnly([me()]) && request.resource.data.members[me()] == 'ebeveyn'
+        && request.resource.data.names.keys().hasOnly([me()]) && byName(request.resource.data.names[me()]);
+      // Ebeveyn: üye yetkilerini değiştirir, üye çıkarır (kurucu çıkarılamaz)
+      allow update: if signed() && resource.data.members[me()] == 'ebeveyn'
+        && request.resource.data.owner == resource.data.owner
+        && request.resource.data.members[resource.data.owner] == 'ebeveyn'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'names'])
+        && request.resource.data.members.values().hasOnly(['ebeveyn', 'aile-yazar', 'aile-okur'])
+        && request.resource.data.members.size() <= 20;
+      // Üye: yalnızca kendi görünen adını değiştirir
+      allow update: if signed() && me() in resource.data.members
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['names'])
+        && request.resource.data.names.diff(resource.data.names).affectedKeys().hasOnly([me()])
+        && byName(request.resource.data.names[me()]);
+      // Üye: aileden kendisi çıkar (kurucu hariç)
+      allow update: if signed() && me() in resource.data.members && me() != resource.data.owner
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'names'])
+        && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([me()])
+        && !(me() in request.resource.data.members);
+      // Davetle katılma: geçerli bir davet kodu ile yalnızca kendini, davetteki yetkiyle ekler
+      allow update: if signed() && !(me() in resource.data.members)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'names', 'lastJoin'])
+        && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([me()])
+        && request.resource.data.names.diff(resource.data.names).affectedKeys().hasOnly([me()])
+        && byName(request.resource.data.names[me()])
+        && exists(/databases/$(database)/documents/buyuyoruz/$(fid)/invites/$(request.resource.data.lastJoin))
+        && get(/databases/$(database)/documents/buyuyoruz/$(fid)/invites/$(request.resource.data.lastJoin)).data.exp > request.time
+        && request.resource.data.members[me()] == get(/databases/$(database)/documents/buyuyoruz/$(fid)/invites/$(request.resource.data.lastJoin)).data.role;
+      allow delete: if signed() && resource.data.owner == me();
+
+      match /invites/{code} {
+        allow get: if signed();
+        allow list: if false;
+        allow create: if byParent(fid) && code.size() >= 20
+          && request.resource.data.keys().hasOnly(['role', 'by', 'exp'])
+          && byRole(request.resource.data.role) && request.resource.data.by == me()
+          && request.resource.data.exp is timestamp && request.resource.data.exp <= request.time + duration.value(8, 'd');
+        allow delete: if byParent(fid);
+      }
+      match /items/{id} {
+        allow read: if byMember(fid);
+        allow write: if byWriter(fid);
+      }
+      match /weeks/{id} {
+        allow read: if byMember(fid);
+        allow write: if byWriter(fid);
+      }
+    }
+  }
+}

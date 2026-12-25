@@ -15,7 +15,7 @@ Uygulama adresi: https://mavera1203-maker.github.io/buybiz/
 
 ## Kayıtlar nerede saklanır?
 
-Kayıtlar yalnızca kullanıcının kendi cihazındaki tarayıcı deposunda tutulur. Hiçbir sunucuya gönderilmez, cihazlar arasında eşitlenmez. Depo herkese açık olsa da içinde kimsenin kişisel kaydı bulunmaz. Başka bir cihaza geçmek için: **Profil › Ayarlar › Yedek al**, yeni cihazda **Yedekten geri yükle**.
+Kayıtlar yalnızca kullanıcının kendi cihazındaki tarayıcı deposunda tutulur. Aile eşitlemesi açılmadıkça hiçbir sunucuya gönderilmez. Depo herkese açık olsa da içinde kimsenin kişisel kaydı bulunmaz. Başka bir cihaza geçmek için: **Profil › Ayarlar › Yedek al**, yeni cihazda **Yedekten geri yükle**.
 
 ## GitHub Pages ile yayınlama
 
@@ -40,6 +40,12 @@ Dosyaları değiştirdikten sonra `sw.js` içindeki `VER` değerini artırın (�
 | `js/pwa.js` | Ana ekrana ekleme, paylaşma, Hakkında, yapımcı bilgileri |
 | `manifest.webmanifest`, `sw.js`, `icons/` | PWA dosyaları |
 
+## Aile eşitlemesi (Firebase)
+
+Telefon sürümünde aile üyeleri aynı çocuk profilini kullanabilir: **Profil › Aile paylaşımı › Aile oluştur**, ardından davet bağlantısı gönderilir. Giriş Google ya da e-posta ile yapılır; kayıtlar `mehtex` Firebase projesinde, yalnızca aileye katılanların erişebildiği `buyuyoruz/{aile}` alanında saklanır.
+
+Güvenlik kuralları `firebase/buyuyoruz.rules` dosyasındadır. `firebase/firestore.rules`, Kelime Ağacı kurallarıyla birleştirilmiş tam dosyadır: Firebase konsolu › Firestore Database › Rules sekmesine yapıştırılıp **Publish** edilir.
+
 ## claude.ai sürümüyle farklar
 
-Aile ile eşzamanlı paylaşım ve yapay zekâ asistanı Claude ile çalışır; GitHub Pages sürümünde kullanılamaz ve uygulama bunu açıkça belirtir. Diğer bütün özellikler aynıdır.
+Yapay zekâ asistanı Claude ile çalışır; GitHub Pages sürümünde kullanılamaz ve uygulama bunu açıkça belirtir. Aile eşitlemesi telefon sürümünde Firebase ile, Claude sürümünde Claude'un paylaşım menüsüyle çalışır. Diğer bütün özellikler aynıdır.

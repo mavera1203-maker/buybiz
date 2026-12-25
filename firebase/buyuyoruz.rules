@@ -1,0 +1,63 @@
+    // ===== BÜYÜYORUZ · aile eşitlemesi =====
+    // Bir aile belgesi: owner, members {uid: rol}, names {uid: ad}. Kayıtlar alt koleksiyonlarda.
+    function byFam(fid) { return get(/databases/$(database)/documents/buyuyoruz/$(fid)).data; }
+    function byMember(fid) { return signed() && me() in byFam(fid).members; }
+    function byWriter(fid) { return byMember(fid) && byFam(fid).members[me()] in ['ebeveyn', 'aile-yazar']; }
+    function byParent(fid) { return byMember(fid) && byFam(fid).members[me()] == 'ebeveyn'; }
+    function byRole(r) { return r in ['ebeveyn', 'aile-yazar', 'aile-okur']; }
+    function byName(v) { return v is string && v.size() >= 1 && v.size() <= 30; }
+
+    match /buyuyoruz/{fid} {
+      allow get: if signed() && me() in resource.data.members;
+      allow list: if false;
+      allow create: if signed()
+        && request.resource.data.keys().hasOnly(['owner', 'members', 'names', 'created'])
+        && request.resource.data.owner == me()
+        && request.resource.data.members.keys().hasOnly([me()]) && request.resource.data.members[me()] == 'ebeveyn'
+        && request.resource.data.names.keys().hasOnly([me()]) && byName(request.resource.data.names[me()]);
+      // Ebeveyn: üye yetkilerini değiştirir, üye çıkarır (kurucu çıkarılamaz)
+      allow update: if signed() && resource.data.members[me()] == 'ebeveyn'
+        && request.resource.data.owner == resource.data.owner
+        && request.resource.data.members[resource.data.owner] == 'ebeveyn'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'names'])
+        && request.resource.data.members.values().hasOnly(['ebeveyn', 'aile-yazar', 'aile-okur'])
+        && request.resource.data.members.size() <= 20;
+      // Üye: yalnızca kendi görünen adını değiştirir
+      allow update: if signed() && me() in resource.data.members
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['names'])
+        && request.resource.data.names.diff(resource.data.names).affectedKeys().hasOnly([me()])
+        && byName(request.resource.data.names[me()]);
+      // Üye: aileden kendisi çıkar (kurucu hariç)
+      allow update: if signed() && me() in resource.data.members && me() != resource.data.owner
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'names'])
+        && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([me()])
+        && !(me() in request.resource.data.members);
+      // Davetle katılma: geçerli bir davet kodu ile yalnızca kendini, davetteki yetkiyle ekler
+      allow update: if signed() && !(me() in resource.data.members)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'names', 'lastJoin'])
+        && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([me()])
+        && request.resource.data.names.diff(resource.data.names).affectedKeys().hasOnly([me()])
+        && byName(request.resource.data.names[me()])
+        && exists(/databases/$(database)/documents/buyuyoruz/$(fid)/invites/$(request.resource.data.lastJoin))
+        && get(/databases/$(database)/documents/buyuyoruz/$(fid)/invites/$(request.resource.data.lastJoin)).data.exp > request.time
+        && request.resource.data.members[me()] == get(/databases/$(database)/documents/buyuyoruz/$(fid)/invites/$(request.resource.data.lastJoin)).data.role;
+      allow delete: if signed() && resource.data.owner == me();
+
+      match /invites/{code} {
+        allow get: if signed();
+        allow list: if false;
+        allow create: if byParent(fid) && code.size() >= 20
+          && request.resource.data.keys().hasOnly(['role', 'by', 'exp'])
+          && byRole(request.resource.data.role) && request.resource.data.by == me()
+          && request.resource.data.exp is timestamp && request.resource.data.exp <= request.time + duration.value(8, 'd');
+        allow delete: if byParent(fid);
+      }
+      match /items/{id} {
+        allow read: if byMember(fid);
+        allow write: if byWriter(fid);
+      }
+      match /weeks/{id} {
+        allow read: if byMember(fid);
+        allow write: if byWriter(fid);
+      }
+    }
